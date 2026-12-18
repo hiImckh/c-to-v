@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>中翻越即時語音字幕 | Dịch trực tiếp Trung - Việt</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+    }
+    .app {
+      width: 100%;
+      max-width: 820px;
+      background: #1e293b;
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+      border: 1px solid #334155;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    h1 { font-size: 22px; font-weight: 700; color: #f8fafc; }
+    .status {
+      font-size: 13px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #334155;
+      color: #cbd5e1;
+    }
+    .status.listening {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+      border: 1px solid #ef4444;
+    }
+    .box {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 16px;
+      min-height: 130px;
+    }
+    .label {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      margin-bottom: 10px;
+    }
+    .zh-text {
+      font-size: 24px;
+      line-height: 1.5;
+      color: #e2e8f0;
+      min-height: 36px;
+    }
+    .zh-interim { color: #94a3b8; font-style: italic; }
+    .vi-text {
+      font-size: 30px;
+      font-weight: 700;
+      line-height: 1.45;
+      color: #38bdf8;
+      min-height: 44px;
+    }
+    .controls {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 20px;
+    }
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 14px 24px;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.2s;
+    }
+    button:active { transform: scale(0.98); }
+    #btnToggle {
+      flex: 1;
+      background: #2563eb;
+      color: #ffffff;
+    }
+    #btnToggle.recording {
+      background: #dc2626;
+    }
+    #btnClear {
+      background: #334155;
+      color: #e2e8f0;
+    }
+    .meta {
+      margin-top: 14px;
+      font-size: 13px;
+      color: #94a3b8;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>說中文即時翻越文（Tiếng Việt）</h1>
+      <span id="statusBadge" class="status">待機中</span>
+    </header>
+
+    <div class="box">
+      <div class="label">中文語音辨識（zh-TW）</div>
+      <div id="zhOutput" class="zh-text">按下「開始收音」後直接說話...</div>
+    </div>
+
+    <div class="box">
+      <div class="label">越南文即時翻譯（Tiếng Việt）</div>
+      <div id="viOutput" class="vi-text">Nhấn "Bắt đầu" và nói tiếng Trung...</div>
+    </div>
+
+    <div class="controls">
+      <button id="btnToggle">開始收音</button>
+      <button id="btnClear">清除畫面</button>
+    </div>
+
+    <div class="meta">
+      <span id="latencyText">翻譯延遲：-- ms</span>
+      <span>請使用 Chrome 瀏覽器開啟</span>
+    </div>
+  </div>
+
+  <script>
+    // ★ 請將下方網址替換為您部署好的 GAS 網頁應用程式 URL（結尾為 /exec）
+    const GAS_URL = "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec";
+
+    const btnToggle = document.getElementById("btnToggle");
+    const btnClear = document.getElementById("btnClear");
+    const statusBadge = document.getElementById("statusBadge");
+    const zhOutput = document.getElementById("zhOutput");
+    const viOutput = document.getElementById("viOutput");
+    const latencyText = document.getElementById("latencyText");
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    let isListening = false;
+    let recognition = null;
+    let lastTranslated = "";
+    let debounceTimer = null;
+    const cache = new Map();
+
+    if (!SpeechRecognition) {
+      zhOutput.textContent = "您的瀏覽器不支援 Web Speech API，請改用 Google Chrome。";
+      btnToggle.disabled = true;
+    } else {
+      recognition = new SpeechRecognition();
+      recognition.lang = "zh-TW";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onstart = () => {
+        statusBadge.textContent = "收音翻譯中...";
+        statusBadge.classList.add("listening");
+        btnToggle.textContent = "停止收音";
+        btnToggle.classList.add("recording");
+      };
+
+      recognition.onend = () => {
+        if (isListening) {
+          // 自動重啟，避免 Chrome 靜音逾時中斷
+          try { recognition.start(); } catch (e) {}
+          return;
+        }
+        statusBadge.textContent = "待機中";
+        statusBadge.classList.remove("listening");
+        btnToggle.textContent = "開始收音";
+        btnToggle.classList.remove("recording");
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === "not-allowed") {
+          statusBadge.textContent = "麥克風權限被拒絕";
+          isListening = false;
+        }
+      };
+
+      recognition.onresult = (event) => {
+        let interim = "";
+        let finalText = "";
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalText += transcript;
+          } else {
+            interim += transcript;
+          }
+        }
+
+        const currentText = (finalText || interim).trim();
+        if (!currentText) return;
+
+        if (finalText) {
+          zhOutput.textContent = finalText;
+          clearTimeout(debounceTimer);
+          translateToVi(finalText);
+        } else {
+          zhOutput.innerHTML = `<span class="zh-interim">${interim}</span>`;
+          // 邊說邊觸發防抖翻譯，降低體感延遲
+          clearTimeout(debounceTimer);
+          debounceTimer = setTimeout(() => {
+            translateToVi(interim);
+          }, 350);
+        }
+      };
+    }
+
+    async function translateToVi(text) {
+      const cleaned = text.trim();
+      if (!cleaned || cleaned === lastTranslated) return;
+      lastTranslated = cleaned;
+
+      if (cache.has(cleaned)) {
+        viOutput.textContent = cache.get(cleaned);
+        latencyText.textContent = "翻譯延遲：0 ms (快取)";
+        return;
+      }
+
+      const start = performance.now();
+      try {
+        const url = `${GAS_URL}?text=${encodeURIComponent(cleaned)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        const elapsed = Math.round(performance.now() - start);
+
+        if (data.status === "success" && data.vi) {
+          cache.set(cleaned, data.vi);
+          viOutput.textContent = data.vi;
+          latencyText.textContent = `翻譯延遲：${elapsed} ms`;
+        } else {
+          latencyText.textContent = "翻譯失敗：" + (data.message || "未知錯誤");
+        }
+      } catch (err) {
+        latencyText.textContent = "連線錯誤，請確認 GAS_URL 與權限設定";
+      }
+    }
+
+    btnToggle.addEventListener("click", () => {
+      if (!recognition) return;
+      if (isListening) {
+        isListening = false;
+        recognition.stop();
+      } else {
+        isListening = true;
+        try { recognition.start(); } catch (e) {}
+      }
+    });
+
+    btnClear.addEventListener("click", () => {
+      lastTranslated = "";
+      zhOutput.textContent = "按下「開始收音」後直接說話...";
+      viOutput.textContent = 'Nhấn "Bắt đầu" và nói tiếng Trung...';
+      latencyText.textContent = "翻譯延遲：-- ms";
+    });
+  </script>
+</body>
+</html>
