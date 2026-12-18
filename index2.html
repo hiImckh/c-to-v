@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#fff7f8" />
+  <title>資工阿晃｜中翻越即時語音字幕</title>
+  <style>
+    :root { --pink:#b85c78; --rose:#fff2f5; --ink:#564c55; --muted:#827781;
+            --mint:#eaf5f0; --paper:#fffefa; --line:#f2dfe6; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { min-height:100vh; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif;
+           color:var(--ink); background:linear-gradient(145deg,#fffaf9 0%,#fff7f8 48%,#f4faf6 100%);
+           display:flex; justify-content:center; align-items:center; padding:52px 18px; overflow-x:hidden; }
+    .flower { position:fixed; pointer-events:none; background-position:center; background-repeat:no-repeat;
+              background-size:contain; opacity:.48; z-index:0; }
+    .flower-left { background-image:url('flower_assets/flower3.webp'); width:min(32vw,355px); height:530px; left:-120px; bottom:-105px; transform:rotate(-13deg); }
+    .flower-right { background-image:url('flower_assets/flower1.webp'); width:min(35vw,430px); height:380px; right:-140px; top:-88px; transform:rotate(16deg); }
+    .app { position:relative; z-index:1; width:100%; max-width:860px; padding:35px 38px 27px;
+           border:1px solid #f1e5e9; border-radius:24px; background:rgba(255,255,253,.95);
+           box-shadow:0 22px 65px rgba(146,89,110,.12); }
+    .brand { text-align:center; margin-bottom:18px; }
+    .brand-name { font-weight:850; font-size:19px; color:#a95770; letter-spacing:.06em; }
+    .brand-tag { display:inline-block; margin-top:4px; color:#907784; letter-spacing:.12em; font-size:13px; font-style:italic; }
+    .divider-flower { width:100%; height:55px; background:url('flower_assets/flower2.webp') center / auto 92px no-repeat; opacity:.65; margin:1px auto 15px; }
+    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:22px; }
+    h1 { color:#704c5c; font-size:clamp(20px,3vw,27px); line-height:1.4; }
+    .subtitle { margin-top:5px; font-size:13px; color:var(--muted); }
+    .status { font-size:13px; padding:7px 13px; border-radius:999px; background:#f6ecee; color:#956e7c;
+              border:1px solid #f0dfe4; white-space:nowrap; }
+    .status.listening { background:#fff0ee; color:#c04e57; border-color:#f3b7b9; }
+    .box { border:1px solid var(--line); background:#fffdfc; border-radius:17px; padding:21px 23px;
+           margin-bottom:16px; min-height:144px; box-shadow:0 3px 16px rgba(174,127,145,.04); }
+    .box.vi-box { background:#fff6f8; border-color:#f5d8e3; }
+    .label { color:#b1788a; font-size:13px; font-weight:750; letter-spacing:.04em; margin-bottom:12px; }
+    .zh-text { font-size:23px; line-height:1.6; min-height:46px; color:#605660; overflow-wrap:anywhere; }
+    .zh-interim { color:#a69ca5; font-style:italic; }
+    .vi-text { color:#a54d70; font-size:clamp(23px,3.5vw,30px); font-weight:750; line-height:1.5;
+               min-height:49px; overflow-wrap:anywhere; }
+    .controls { display:flex; flex-wrap:wrap; gap:12px; margin-top:20px; }
+    button { border:0; border-radius:12px; padding:14px 24px; font-size:16px; font-weight:700;
+             cursor:pointer; transition:transform .15s,filter .15s; }
+    button:hover { filter:brightness(.97); } button:active { transform:scale(.98); }
+    #btnToggle { flex:1; background:#c97594; color:white; } #btnToggle.recording { background:#cf626f; }
+    #btnClear { background:var(--mint); color:#456f60; }
+    button:disabled { cursor:not-allowed; opacity:.5; }
+    .meta { margin-top:18px; display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px;
+            color:#928790; font-size:12px; }
+    footer { margin-top:23px; font-size:12px; color:#b4a5ae; text-align:center; }
+    @media(max-width:600px) { body { padding:22px 12px; } .app { padding:25px 18px; }
+        .flower { opacity:.25; } .box { padding:19px 16px; } .controls { flex-direction:column; }
+        #btnToggle { flex:auto; } }
+</style>
+</head>
+<body>
+  <div class="flower flower-left" aria-hidden="true"></div>
+  <div class="flower flower-right" aria-hidden="true"></div>
+  <main class="app">
+    <div class="brand">
+      <div class="brand-name">資工阿晃</div>
+      <div class="brand-tag">a piece of cake</div>
+    </div>
+    <div class="divider-flower" aria-hidden="true"></div>
+    <header>
+      <div>
+        <h1>說中文，即時翻譯越南文</h1>
+        <p class="subtitle">Chinese → Vietnamese · 即時語音字幕</p>
+      </div>
+      <span id="statusBadge" class="status" role="status">待機中</span>
+    </header>
+    <section class="box" aria-label="中文語音辨識">
+      <div class="label">中文語音辨識（zh-TW）</div>
+      <div id="zhOutput" class="zh-text" aria-live="polite">按下「開始收音」後直接說話...</div>
+    </section>
+    <section class="box vi-box" aria-label="越南文翻譯">
+      <div class="label">越南文即時翻譯（Tiếng Việt）</div>
+      <div id="viOutput" class="vi-text" aria-live="polite">Nhấn "Bắt đầu" và nói tiếng Trung...</div>
+    </section>
+    <div class="controls">
+      <button id="btnToggle" type="button">開始收音</button>
+      <button id="btnClear" type="button">清除畫面</button>
+    </div>
+    <div class="meta">
+      <span id="latencyText">翻譯延遲：-- ms</span>
+      <span>建議使用 Chrome · 請允許麥克風存取</span>
+    </div>
+    <footer>資工阿晃 · a piece of cake</footer>
+  </main>
+  <script>
+    // ★ 請將下方網址替換為您部署好的 GAS 網頁應用程式 URL（結尾為 /exec）
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbzPWTTKfY0uZeUnNC6SGb3Hrrjs8sDe1uKQgb-Zi6nC4OQeNTxqUoNeAhsHJYbnYgRcaA/exec";
+
+    const btnToggle = document.getElementById("btnToggle");
+    const btnClear = document.getElementById("btnClear");
+    const statusBadge = document.getElementById("statusBadge");
+    const zhOutput = document.getElementById("zhOutput");
+    const viOutput = document.getElementById("viOutput");
+    const latencyText = document.getElementById("latencyText");
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    let isListening = false;
+    let recognition = null;
+    let lastTranslated = "";
+    let debounceTimer = null;
+    const cache = new Map();
+    let latestRequestId = 0;
+
+    if (!SpeechRecognition) {
+      zhOutput.textContent = "您的瀏覽器不支援 Web Speech API，請改用 Google Chrome。";
+      btnToggle.disabled = true;
+    } else {
+      recognition = new SpeechRecognition();
+      recognition.lang = "zh-TW";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onstart = () => {
+        statusBadge.textContent = "收音翻譯中...";
+        statusBadge.classList.add("listening");
+        btnToggle.textContent = "停止收音";
+        btnToggle.classList.add("recording");
+      };
+
+      recognition.onend = () => {
+        if (isListening) {
+          // 自動重啟，避免 Chrome 靜音逾時中斷
+          try { recognition.start(); } catch (e) {}
+          return;
+        }
+        statusBadge.textContent = "待機中";
+        statusBadge.classList.remove("listening");
+        btnToggle.textContent = "開始收音";
+        btnToggle.classList.remove("recording");
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === "not-allowed") {
+          statusBadge.textContent = "麥克風權限被拒絕";
+          isListening = false;
+        }
+      };
+
+      recognition.onresult = (event) => {
+        let interim = "";
+        let finalText = "";
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalText += transcript;
+          } else {
+            interim += transcript;
+          }
+        }
+
+        const currentText = (finalText || interim).trim();
+        if (!currentText) return;
+
+        if (finalText) {
+          zhOutput.classList.remove("zh-interim");
+          zhOutput.textContent = finalText;
+          clearTimeout(debounceTimer);
+          translateToVi(finalText);
+        } else {
+          zhOutput.textContent = interim;
+          zhOutput.classList.add("zh-interim");
+          // 邊說邊觸發防抖翻譯，降低體感延遲
+          clearTimeout(debounceTimer);
+          debounceTimer = setTimeout(() => {
+            translateToVi(interim);
+          }, 350);
+        }
+      };
+    }
+
+    async function translateToVi(text) {
+      const cleaned = text.trim();
+      if (!cleaned || cleaned === lastTranslated) return;
+      lastTranslated = cleaned;
+      const requestId = ++latestRequestId;
+
+      if (cache.has(cleaned)) {
+        viOutput.textContent = cache.get(cleaned);
+        latencyText.textContent = "翻譯延遲：0 ms (快取)";
+        return;
+      }
+
+      const start = performance.now();
+      try {
+        const url = `${GAS_URL}?text=${encodeURIComponent(cleaned)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        const elapsed = Math.round(performance.now() - start);
+        if (requestId !== latestRequestId) return;
+
+        if (data.status === "success" && data.vi) {
+          cache.set(cleaned, data.vi);
+          viOutput.textContent = data.vi;
+          latencyText.textContent = `翻譯延遲：${elapsed} ms`;
+        } else {
+          latencyText.textContent = "翻譯失敗：" + (data.message || "未知錯誤");
+        }
+      } catch (err) {
+        if (requestId !== latestRequestId) return;
+        latencyText.textContent = "連線錯誤，請確認 GAS_URL 與權限設定";
+      }
+    }
+
+    btnToggle.addEventListener("click", () => {
+      if (!recognition) return;
+      if (isListening) {
+        isListening = false;
+        recognition.stop();
+      } else {
+        isListening = true;
+        try { recognition.start(); } catch (e) {}
+      }
+    });
+
+    btnClear.addEventListener("click", () => {
+      lastTranslated = "";
+      latestRequestId++;
+      zhOutput.classList.remove("zh-interim");
+      zhOutput.textContent = "按下「開始收音」後直接說話...";
+      viOutput.textContent = 'Nhấn "Bắt đầu" và nói tiếng Trung...';
+      latencyText.textContent = "翻譯延遲：-- ms";
+    });
+  </script>
+</body>
+</html>
