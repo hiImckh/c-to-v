@@ -99,8 +99,12 @@
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    // 預設即為常駐收音模式（Always-On）
-    let shouldListen = true;
+    // 偵測是否為 iPhone / iPad (iOS 全瀏覽器皆使用 WebKit 核心，不支援自動啟動麥克風)
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    // PC / Android 預設自動常駐收音；iOS 必須先等待使用者手動點擊一次按鈕
+    let shouldListen = !isIOS;
     let isRecognizing = false;
     let recognition = null;
     let restartTimer = null;
@@ -145,22 +149,24 @@
     } else {
       recognition = new SpeechRecognition();
       recognition.lang = "zh-TW";
-      recognition.continuous = true;
+      // iOS 對 continuous = true 支援度極差，容易卡死無文字；iOS 改用單句模式
+      recognition.continuous = !isIOS;
       recognition.interimResults = true;
 
       recognition.onstart = () => {
         isRecognizing = true;
-        updateUI(true, "常駐收音中...");
+        updateUI(true, isIOS ? "iPhone 收音中..." : "常駐收音中...");
       };
 
       recognition.onend = () => {
         isRecognizing = false;
-        if (shouldListen) {
-          // 靜音逾時或系統中斷時，自動延遲重啟，保持麥克風常駐
+        if (shouldListen && !isIOS) {
+          // PC / Android：靜音逾時或系統中斷時，自動延遲重啟保持麥克風常駐
           updateUI(true, "保持收音連線中...");
           scheduleRestart(250);
         } else {
-          updateUI(false, "已手動停止");
+          shouldListen = false;
+          updateUI(false, isIOS ? "點擊按鈕開始說話" : "已手動停止");
         }
       };
 
@@ -173,7 +179,7 @@
           return;
         }
         // 針對靜音 (no-speech)、中止 (aborted) 或網路短暫抖動，皆不關閉常駐模式
-        if (shouldListen && (event.error === "no-speech" || event.error === "aborted" || event.error === "network")) {
+        if (shouldListen && !isIOS && (event.error === "no-speech" || event.error === "aborted" || event.error === "network")) {
           isRecognizing = false;
           scheduleRestart(300);
         }
@@ -210,18 +216,23 @@
         }
       };
 
-      // 心跳守護計時器：每 2 秒巡檢一次，確保麥克風在常駐模式下絕不會因靜音而停掉
-      setInterval(() => {
-        if (shouldListen && !isRecognizing) {
-          scheduleRestart(100);
-        }
-      }, 2000);
+      if (isIOS) {
+        updateUI(false, "iPhone 請點擊按鈕");
+        zhOutput.textContent = "偵測到 iPhone：請點擊下方「開啟常駐收音」並直接說中文。";
+      } else {
+        // 心跳守護計時器：僅在 PC / Android 啟用，避免 iOS 語音引擎卡死
+        setInterval(() => {
+          if (shouldListen && !isRecognizing) {
+            scheduleRestart(100);
+          }
+        }, 2000);
 
-      // 頁面載入後自動嘗試啟動常駐收音
-      try {
-        recognition.start();
-      } catch (e) {
-        scheduleRestart(500);
+        // PC / Android 頁面載入後自動嘗試啟動常駐收音
+        try {
+          recognition.start();
+        } catch (e) {
+          scheduleRestart(500);
+        }
       }
     }
 
@@ -267,8 +278,17 @@
         updateUI(false, "已手動停止");
       } else {
         shouldListen = true;
-        updateUI(true, "常駐收音中...");
-        scheduleRestart(100);
+        updateUI(true, isIOS ? "iPhone 收音中..." : "常駐收音中...");
+        if (isIOS) {
+          // iOS 必須在 click 事件當下同步呼叫 start()，不能經過 setTimeout
+          try {
+            recognition.start();
+          } catch (e) {
+            zhOutput.textContent = "無法啟動麥克風，請再點一次按鈕或重新整理頁面。";
+          }
+        } else {
+          scheduleRestart(100);
+        }
       }
     });
 
