@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#fff7f8" />
-  <title>資工阿晃｜中翻越即時語音字幕</title>
+  <title>資工阿晃｜中翻越即時語音字幕（常駐收音版）</title>
   <style>
     :root { --pink:#b85c78; --rose:#fff2f5; --ink:#564c55; --muted:#827781;
             --mint:#eaf5f0; --paper:#fffefa; --line:#f2dfe6; }
@@ -50,7 +50,7 @@
     @media(max-width:600px) { body { padding:22px 12px; } .app { padding:25px 18px; }
         .flower { opacity:.25; } .box { padding:19px 16px; } .controls { flex-direction:column; }
         #btnToggle { flex:auto; } }
-</style>
+  </style>
 </head>
 <body>
   <div class="flower flower-left" aria-hidden="true"></div>
@@ -64,25 +64,25 @@
     <header>
       <div>
         <h1>說中文，即時翻譯越南文</h1>
-        <p class="subtitle">Chinese → Vietnamese · 即時語音字幕</p>
+        <p class="subtitle">Chinese → Vietnamese · 常駐收音字幕（Always-On Mic）</p>
       </div>
-      <span id="statusBadge" class="status" role="status">待機中</span>
+      <span id="statusBadge" class="status" role="status">準備啟動...</span>
     </header>
     <section class="box" aria-label="中文語音辨識">
       <div class="label">中文語音辨識（zh-TW）</div>
-      <div id="zhOutput" class="zh-text" aria-live="polite">按下「開始收音」後直接說話...</div>
+      <div id="zhOutput" class="zh-text" aria-live="polite">麥克風常駐模式已啟用，請直接說話...</div>
     </section>
     <section class="box vi-box" aria-label="越南文翻譯">
       <div class="label">越南文即時翻譯（Tiếng Việt）</div>
-      <div id="viOutput" class="vi-text" aria-live="polite">Nhấn "Bắt đầu" và nói tiếng Trung...</div>
+      <div id="viOutput" class="vi-text" aria-live="polite">Micro luôn bật, hãy nói tiếng Trung...</div>
     </section>
     <div class="controls">
-      <button id="btnToggle" type="button">開始收音</button>
+      <button id="btnToggle" type="button">停止收音</button>
       <button id="btnClear" type="button">清除畫面</button>
     </div>
     <div class="meta">
       <span id="latencyText">翻譯延遲：-- ms</span>
-      <span>建議使用 Chrome · 請允許麥克風存取</span>
+      <span>麥克風常駐開啟 · 靜音不會自動斷線</span>
     </div>
     <footer>資工阿晃 · a piece of cake</footer>
   </main>
@@ -99,16 +99,49 @@
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    let isListening = false;
+    // 預設即為常駐收音模式（Always-On）
+    let shouldListen = true;
+    let isRecognizing = false;
     let recognition = null;
+    let restartTimer = null;
     let lastTranslated = "";
     let debounceTimer = null;
     const cache = new Map();
     let latestRequestId = 0;
 
+    function updateUI(active, message) {
+      if (active) {
+        statusBadge.textContent = message || "常駐收音中...";
+        statusBadge.classList.add("listening");
+        btnToggle.textContent = "停止收音";
+        btnToggle.classList.add("recording");
+      } else {
+        statusBadge.textContent = message || "已手動停止";
+        statusBadge.classList.remove("listening");
+        btnToggle.textContent = "開啟常駐收音";
+        btnToggle.classList.remove("recording");
+      }
+    }
+
+    // 延遲安全重啟機制，避免 Chrome 在 onend 瞬間同步呼叫 start() 失敗
+    function scheduleRestart(delay = 250) {
+      if (!shouldListen) return;
+      clearTimeout(restartTimer);
+      restartTimer = setTimeout(() => {
+        if (!shouldListen || isRecognizing || !recognition) return;
+        try {
+          recognition.start();
+        } catch (err) {
+          // 若仍處於忙碌狀態，再延遲重試
+          scheduleRestart(500);
+        }
+      }, delay);
+    }
+
     if (!SpeechRecognition) {
       zhOutput.textContent = "您的瀏覽器不支援 Web Speech API，請改用 Google Chrome。";
       btnToggle.disabled = true;
+      updateUI(false, "不支援語音辨識");
     } else {
       recognition = new SpeechRecognition();
       recognition.lang = "zh-TW";
@@ -116,28 +149,33 @@
       recognition.interimResults = true;
 
       recognition.onstart = () => {
-        statusBadge.textContent = "收音翻譯中...";
-        statusBadge.classList.add("listening");
-        btnToggle.textContent = "停止收音";
-        btnToggle.classList.add("recording");
+        isRecognizing = true;
+        updateUI(true, "常駐收音中...");
       };
 
       recognition.onend = () => {
-        if (isListening) {
-          // 自動重啟，避免 Chrome 靜音逾時中斷
-          try { recognition.start(); } catch (e) {}
-          return;
+        isRecognizing = false;
+        if (shouldListen) {
+          // 靜音逾時或系統中斷時，自動延遲重啟，保持麥克風常駐
+          updateUI(true, "保持收音連線中...");
+          scheduleRestart(250);
+        } else {
+          updateUI(false, "已手動停止");
         }
-        statusBadge.textContent = "待機中";
-        statusBadge.classList.remove("listening");
-        btnToggle.textContent = "開始收音";
-        btnToggle.classList.remove("recording");
       };
 
       recognition.onerror = (event) => {
-        if (event.error === "not-allowed") {
-          statusBadge.textContent = "麥克風權限被拒絕";
-          isListening = false;
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          shouldListen = false;
+          isRecognizing = false;
+          updateUI(false, "麥克風權限被拒絕");
+          zhOutput.textContent = "請點擊網址列左側允許麥克風權限，再重新整理頁面。";
+          return;
+        }
+        // 針對靜音 (no-speech)、中止 (aborted) 或網路短暫抖動，皆不關閉常駐模式
+        if (shouldListen && (event.error === "no-speech" || event.error === "aborted" || event.error === "network")) {
+          isRecognizing = false;
+          scheduleRestart(300);
         }
       };
 
@@ -165,13 +203,26 @@
         } else {
           zhOutput.textContent = interim;
           zhOutput.classList.add("zh-interim");
-          // 邊說邊觸發防抖翻譯，降低體感延遲
           clearTimeout(debounceTimer);
           debounceTimer = setTimeout(() => {
             translateToVi(interim);
           }, 350);
         }
       };
+
+      // 心跳守護計時器：每 2 秒巡檢一次，確保麥克風在常駐模式下絕不會因靜音而停掉
+      setInterval(() => {
+        if (shouldListen && !isRecognizing) {
+          scheduleRestart(100);
+        }
+      }, 2000);
+
+      // 頁面載入後自動嘗試啟動常駐收音
+      try {
+        recognition.start();
+      } catch (e) {
+        scheduleRestart(500);
+      }
     }
 
     async function translateToVi(text) {
@@ -209,12 +260,15 @@
 
     btnToggle.addEventListener("click", () => {
       if (!recognition) return;
-      if (isListening) {
-        isListening = false;
+      if (shouldListen) {
+        shouldListen = false;
+        clearTimeout(restartTimer);
         recognition.stop();
+        updateUI(false, "已手動停止");
       } else {
-        isListening = true;
-        try { recognition.start(); } catch (e) {}
+        shouldListen = true;
+        updateUI(true, "常駐收音中...");
+        scheduleRestart(100);
       }
     });
 
@@ -222,8 +276,8 @@
       lastTranslated = "";
       latestRequestId++;
       zhOutput.classList.remove("zh-interim");
-      zhOutput.textContent = "按下「開始收音」後直接說話...";
-      viOutput.textContent = 'Nhấn "Bắt đầu" và nói tiếng Trung...';
+      zhOutput.textContent = "麥克風常駐模式已啟用，請直接說話...";
+      viOutput.textContent = "Micro luôn bật, hãy nói tiếng Trung...";
       latencyText.textContent = "翻譯延遲：-- ms";
     });
   </script>
